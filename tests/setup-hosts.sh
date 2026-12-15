@@ -528,4 +528,20 @@ cp "$SETUP" "$CASE_DIR/setup-hosts.sh"
 check "a missing Codex library is an issue" not quiet run_setup_at "$CASE_DIR/setup-hosts.sh" --check --host codex
 check "the missing library is reported" grep -q "codex/config.toml *MISSING-SRC" "$CASE_DIR/output"
 
+# One apply must not pay a subprocess per link for work bash can do itself.
+new_case spawn_count
+SHIMBIN="$CASE_DIR/shims"
+SHIMLOG="$CASE_DIR/spawns.log"
+mkdir -p "$SHIMBIN"
+: > "$SHIMLOG"
+for TOOL in dirname mkdir ln readlink sed; do
+  REAL_TOOL=$(command -v "$TOOL") || continue
+  printf '#!/bin/bash\necho "%s" >> "%s"\nexec "%s" "$@"\n' \
+    "$TOOL" "$SHIMLOG" "$REAL_TOOL" > "$SHIMBIN/$TOOL"
+  chmod +x "$SHIMBIN/$TOOL"
+done
+PATH="$SHIMBIN:$PATH" run_setup --apply --host pi >/dev/null 2>&1
+SPAWNS=$(wc -l < "$SHIMLOG" | tr -d ' ')
+check "one apply makes at most 26 external calls" test "$SPAWNS" -le 26
+
 finish

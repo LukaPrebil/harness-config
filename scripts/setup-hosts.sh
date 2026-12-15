@@ -94,7 +94,10 @@ if [ -n "${AGENT_CONFIG_REPO:-}" ]; then
 elif [ -n "${CLAUDE_DOTFILES_REPO:-}" ]; then
   REPO="$CLAUDE_DOTFILES_REPO"
 else
-  SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+  case "$0" in
+    */*) SCRIPT_DIR=$(cd "${0%/*}" && pwd) ;;
+    *) SCRIPT_DIR=$(pwd) ;;
+  esac
   CANDIDATE=$(cd "$SCRIPT_DIR/.." && pwd)
   if [ -d "$CANDIDATE/.git" ] || git -C "$CANDIDATE" rev-parse --git-dir >/dev/null 2>&1; then
     REPO="$CANDIDATE"
@@ -119,7 +122,7 @@ REPO_GITDIR=$(git -C "$REPO" rev-parse --path-format=absolute --git-dir 2>/dev/n
 REPO_TOP=$(cd "$REPO" && git rev-parse --show-toplevel 2>/dev/null)
 if [ -n "$REPO_COMMON" ] && [ "$REPO_COMMON" != "$REPO_GITDIR" ] \
   && [ "$(cd "$REPO_TOP" 2>/dev/null && pwd -P)" = "$(cd "$REPO" && pwd -P)" ]; then
-  MAIN_CHECKOUT=$(dirname "$REPO_COMMON")
+  MAIN_CHECKOUT=${REPO_COMMON%/*}
   if [ -n "${AGENT_CONFIG_REPO:-}${CLAUDE_DOTFILES_REPO:-}" ]; then
     echo "Refusing to link hosts to the worktree $REPO." >&2
     echo "Worktree cleanup deletes it later. Point AGENT_CONFIG_REPO at the main checkout: $MAIN_CHECKOUT" >&2
@@ -227,7 +230,9 @@ manage_link() {
     return
   fi
 
-  if mkdir -p "$(dirname "$LIVE")" && ln -s "$TARGET" "$LIVE"; then
+  LIVE_DIR=${LIVE%/*}
+  [ "$LIVE_DIR" = "$LIVE" ] && LIVE_DIR=.
+  if { [ -d "$LIVE_DIR" ] || mkdir -p "$LIVE_DIR"; } && ln -s "$TARGET" "$LIVE"; then
     report "$LABEL" "CREATED" "$TARGET"
   else
     report "$LABEL" "FAILED" "could not create link"
@@ -242,10 +247,14 @@ while [ -L "$SELF" ]; do
   SELF_LINK=$(readlink "$SELF")
   case "$SELF_LINK" in
     /*) SELF="$SELF_LINK" ;;
-    *) SELF="$(dirname "$SELF")/$SELF_LINK" ;;
+    *) case "$SELF" in */*) SELF="${SELF%/*}/$SELF_LINK" ;; *) SELF="./$SELF_LINK" ;; esac ;;
   esac
 done
-CODEX_LIB="$(cd "$(dirname "$SELF")" && pwd)/lib/codex-config.sh"
+case "$SELF" in
+  */*) SELF_DIR=${SELF%/*} ;;
+  *) SELF_DIR=. ;;
+esac
+CODEX_LIB="$(cd "$SELF_DIR" && pwd)/lib/codex-config.sh"
 
 printf "%-34s %-13s %s\n" "PATH" "STATE" "DETAIL"
 printf "%-34s %-13s %s\n" "----" "-----" "------"
@@ -336,7 +345,7 @@ if host_enabled claude; then SHIM_LINKS="$SHIM_LINKS claude"; fi
 if host_enabled pi; then SHIM_LINKS="$SHIM_LINKS pi"; fi
 if [ -n "$SHIM_LINKS" ]; then SHIM_LINKS="$SHIM_LINKS agent-account"; fi
 for SHIM in $SHIM_LINKS; do
-  TAG="$(printf %s "$HOME/bin/$SHIM" | sed "s#^$HOME#~#")"
+  TAG=$(home_tag "$HOME/bin/$SHIM")
   manage_link "$TAG" "$HOME/bin/$SHIM" "$REPO/shims/$SHIM"
 done
 

@@ -127,10 +127,17 @@ is_branch_merged() {
 # A merge commit puts a merged branch's tip on its second-parent side. A tip on
 # the default branch's first-parent line means the branch was cut from it and
 # has no commits of its own, like a fresh session worktree. A fast-forward
-# merge looks the same, so it is kept too.
+# merge looks the same, so it is kept too. The first-parent list is read once
+# per repo and reused for every worktree.
 has_no_own_commits() {
   local repo="$1" tip="$2" default_br="$3"
-  git -C "$repo" rev-list --first-parent "$default_br" 2>/dev/null | grep -qxF "$tip"
+  if [ -z "$FIRST_PARENT_LIST" ]; then
+    FIRST_PARENT_LIST=$(git -C "$repo" rev-list --first-parent "$default_br" 2>/dev/null)
+  fi
+  case $'\n'"$FIRST_PARENT_LIST"$'\n' in
+    *$'\n'"$tip"$'\n'*) return 0 ;;
+  esac
+  return 1
 }
 
 has_branch() {
@@ -140,7 +147,9 @@ has_branch() {
 # A squash merge rewrites the branch as one commit on the default branch, so
 # the tip is not an ancestor. Merge the branch into default in memory instead:
 # when the result equals default, the branch adds nothing and is safe to drop.
-# Needs git >= 2.38; older git rejects the flag and the tree is kept.
+# Needs git >= 2.38; older git rejects the flag and the tree is kept. The
+# default branch's tree is read once per repo, so the compare costs no second
+# git start per worktree.
 is_branch_squash_merged() {
   local repo="$1" branch="$2" default_br="$3"
   [ -z "$default_br" ] && return 1
@@ -148,14 +157,24 @@ is_branch_squash_merged() {
   out=$(git -C "$repo" merge-tree --write-tree "$default_br" "$branch" 2>/dev/null) || return 1
   tree=${out%%$'\n'*}
   [ -n "$tree" ] || return 1
-  git -C "$repo" diff --quiet "$default_br" "$tree" 2>/dev/null
+  if [ -z "$DEFAULT_TREE" ]; then
+    DEFAULT_TREE=$(git -C "$repo" rev-parse --verify "${default_br}^{tree}" 2>/dev/null)
+  fi
+  [ -n "$DEFAULT_TREE" ] && [ "$tree" = "$DEFAULT_TREE" ]
 }
 
+# upstream_gone <repo> <branch>: one for-each-ref per repo covers every
+# worktree, instead of a git start per branch to test.
 upstream_gone() {
   local repo="$1" branch="$2"
-  local track
-  track=$(git -C "$repo" for-each-ref --format='%(upstream:track)' "refs/heads/$branch" 2>/dev/null)
-  [ "$track" = "[gone]" ]
+  if [ "$UPSTREAM_TRACKS_LOADED" != 1 ]; then
+    UPSTREAM_TRACKS=$(git -C "$repo" for-each-ref --format='%(refname:short)|%(upstream:track)' refs/heads 2>/dev/null)
+    UPSTREAM_TRACKS_LOADED=1
+  fi
+  case $'\n'"$UPSTREAM_TRACKS"$'\n' in
+    *$'\n'"$branch"'|[gone]'$'\n'*) return 0 ;;
+  esac
+  return 1
 }
 
 # A gone upstream says only that the remote branch was deleted, not that its
@@ -178,46 +197,62 @@ branch_disposable() {
 recently_active() {
   local path="$1" gitdir
   [ "$MIN_IDLE" -gt 0 ] && [ -d "$path" ] || return 1
-  gitdir=$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 1
+  # Read the git dir out of the worktree's .git file rather than asking git.
+  if [ -d "$path/.git" ]; then
+    gitdir="$path/.git"
+  elif [ -f "$path/.git" ]; then
+    read -r gitdir < "$path/.git" || return 1
+    gitdir=${gitdir#gitdir: }
+    case "$gitdir" in
+      /*) ;;
+      *) gitdir="$path/$gitdir" ;;
+    esac
+  else
+    return 1
+  fi
   [ -n "$(find "$gitdir" -maxdepth 1 \( -name index -o -name HEAD \) -mmin "-$MIN_IDLE" 2>/dev/null)" ]
 }
 
-# Verdict per worktree: "safe" or "keep". Echos verdict + reason on stdout.
+# Verdict per worktree: "safe" or "keep". Sets VERDICT to "<verdict> <reason>"
+# rather than echoing it, so the repo-wide caches survive the call.
 verdict() {
   local repo="$1" path="$2" head="$3" branch="$4" locked="$5" prunable="$6" default_br="$7"
 
   if [ "$locked" = "1" ] && [ "$FORCE_LOCKED" != "1" ]; then
-    echo "keep locked"; return
+    VERDICT="keep locked"; return
   fi
   if recently_active "$path"; then
-    echo "keep active-in-last-${MIN_IDLE}m"; return
+    VERDICT="keep active-in-last-${MIN_IDLE}m"; return
   fi
   if [ "$prunable" = "1" ]; then
-    echo "safe disk-missing-prunable"; return
+    VERDICT="safe disk-missing-prunable"; return
   fi
   if [ -z "$branch" ]; then
-    echo "keep detached-HEAD-no-branch"; return
+    VERDICT="keep detached-HEAD-no-branch"; return
   fi
   if [ "$branch" = "$default_br" ]; then
-    echo "keep default-branch-checkout"; return
+    VERDICT="keep default-branch-checkout"; return
   fi
-  if upstream_gone "$repo" "$branch" && all_commits_shared "$repo" "$branch" "$default_br"; then
-    echo "safe upstream-gone"; return
+  # One upstream lookup per worktree, reused by the two gone-upstream gates.
+  local gone=0
+  upstream_gone "$repo" "$branch" && gone=1
+  if [ "$gone" = 1 ] && all_commits_shared "$repo" "$branch" "$default_br"; then
+    VERDICT="safe upstream-gone"; return
   fi
   if is_branch_merged "$repo" "$branch" "$default_br"; then
     if has_no_own_commits "$repo" "$head" "$default_br"; then
-      echo "keep no-commits-of-its-own"; return
+      VERDICT="keep no-commits-of-its-own"; return
     fi
-    echo "safe merged-into-$default_br"; return
+    VERDICT="safe merged-into-$default_br"; return
   fi
   if is_branch_squash_merged "$repo" "$branch" "$default_br"; then
-    echo "safe squash-merged-into-$default_br"; return
+    VERDICT="safe squash-merged-into-$default_br"; return
   fi
-  if upstream_gone "$repo" "$branch"; then
-    echo "keep upstream-gone-with-unpushed-commits"; return
+  if [ "$gone" = 1 ]; then
+    VERDICT="keep upstream-gone-with-unpushed-commits"; return
   fi
   # Unpushed work or open PR
-  echo "keep unmerged-or-active"
+  VERDICT="keep unmerged-or-active"
 }
 
 # Ignored files under .claude/state/ hold plans, specs, and run files that
@@ -302,17 +337,17 @@ prune_repo() {
     printf '%s== %s ==%s\n  %sSKIP%s   another prune pass holds this repo\n\n' "$C_DIM" "$repo" "$C_RESET" "$C_YELLOW" "$C_RESET"
     return 0
   fi
-  prune_repo_unlocked "$repo"
+  prune_repo_unlocked "$repo" "$common"
   release_lock
 }
 
 prune_repo_unlocked() {
   local repo="$1"
-  local current main_path="" common
+  local current main_path="" common="${2:-}"
   current=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)
   [ -z "$current" ] && return 0
   # The main checkout owns the common .git dir; a bare repo has no checkout.
-  common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  [ -n "$common" ] || common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   [ "$(basename "$common")" = .git ] && main_path=$(dirname "$common")
 
   # Drop disk-gone entries first
@@ -326,6 +361,10 @@ prune_repo_unlocked() {
   printf '%s== %s ==%s\n' "$C_DIM" "$repo" "$C_RESET"
   local default_br
   default_br=$(default_branch "$repo")
+  FIRST_PARENT_LIST=""
+  DEFAULT_TREE=""
+  UPSTREAM_TRACKS=""
+  UPSTREAM_TRACKS_LOADED=0
 
   while IFS=$'\037' read -r path head branch locked prunable lock_reason; do
     [ -z "$path" ] && continue
@@ -337,7 +376,8 @@ prune_repo_unlocked() {
     fi
 
     local v reason
-    v=$(verdict "$repo" "$path" "$head" "$branch" "$locked" "$prunable" "$default_br")
+    verdict "$repo" "$path" "$head" "$branch" "$locked" "$prunable" "$default_br"
+    v=$VERDICT
     reason=${v#* }
     v=${v%% *}
 

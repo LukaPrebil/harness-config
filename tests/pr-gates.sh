@@ -133,4 +133,27 @@ assert_gate "the prose gate checks a call chained before a help call" "$PROSE" \
   "$GH_CREATE --body \"A pivotal change.\" && gh ""pr edit 12 --help" 2
 assert_gate "an unrelated command is skipped by the prose gate" "$PROSE" "npm test" 0
 
+echo
+echo "== python starts per PR command =="
+
+# One gh pr create must cost one python start per parse, not one per field.
+# The shim counts every python3 call the body gate and the test gate make.
+PYBIN="$TEST_DIR/pybin"
+PYCALLS="$TEST_DIR/pycalls"
+mkdir -p "$PYBIN"
+# Resolve the interpreter through pyenv when it is there: a wrapper that execs
+# the shim by name would find itself again on PATH.
+REAL_PY=$(pyenv which python3 2>/dev/null || command -v python3)
+printf '#!/bin/bash\necho x >> "%s"\nexec "%s" "$@"\n' \
+  "$PYCALLS" "$REAL_PY" > "$PYBIN/python3"
+chmod +x "$PYBIN/python3"
+: > "$PYCALLS"
+for HOOK in "$BODY" "$PROJECT_DIR/hooks/pre-pr-test-gate.sh"; do
+  payload "$GH_CREATE --title \"fix(hooks): a subject\" --body \"Adds one check.\"" \
+    | PATH="$PYBIN:$PATH" bash "$HOOK" >/dev/null 2>&1
+done
+PYSTARTS=$(wc -l < "$PYCALLS" | tr -d ' ')
+check "one PR command starts python at most 4 times across the gate chain" \
+  test "$PYSTARTS" -le 4
+
 finish

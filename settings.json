@@ -497,21 +497,22 @@
   "outputStyle": "Concise",
   "subagentPromptCacheTtl": "1h",
   "effortLevel": "xhigh",
-  "askUserQuestionTimeout": "never",
-  "autoUpdatesChannel": "stable",
-  "minimumVersion": "2.1.92",
-  "tui": "fullscreen",
-  "skipAutoPermissionPrompt": false,
-  "autoCompactEnabled": false,
-  "autoCompactWindow": 1000000,
-  "teammateMode": "auto",
-  "remoteControlAtStartup": true,
-  "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true,
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "medium"
     }
   },
-  "idleCompaction": false
+  "autoCompactWindow": 1000000,
+  "askUserQuestionTimeout": "never",
+  "autoUpdatesChannel": "stable",
+  "minimumVersion": "2.1.92",
+  "tui": "fullscreen",
+  "autoCompactEnabled": false,
+  "idleCompaction": false,
+  "teammateMode": "auto",
+  "remoteControlAtStartup": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "skipAutoPermissionPrompt": false,
+  "skipWorkflowUsageWarning": true
 }

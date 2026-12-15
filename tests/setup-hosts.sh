@@ -229,7 +229,7 @@ check "Pi-only adopt backs up shared skills" test "$(backup_count "$TEST_HOME/.a
 new_case shim_adopt
 mkdir -p "$TEST_HOME/bin"
 printf '#!/bin/sh\n: hand-maintained\n' > "$TEST_HOME/bin/pi"
-assert_failure "apply refuses a real shim" run_setup --apply --host pi
+check "apply refuses a real shim" not quiet run_setup --apply --host pi
 check "refused shim is preserved" test -f "$TEST_HOME/bin/pi"
 check "refused shim is not replaced" test ! -L "$TEST_HOME/bin/pi"
 check "adopt replaces the real shim" quiet run_setup --apply --adopt --host pi

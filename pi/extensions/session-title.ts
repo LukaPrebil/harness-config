@@ -133,12 +133,6 @@ export interface SettingsSource {
   defaultModel?: unknown;
 }
 
-/* pi.getSettings() is on the 1.10 runtime; the pinned 0.85 types omit it. */
-function readSettings(pi: ExtensionAPI): SettingsSource {
-  const api = pi as ExtensionAPI & { getSettings?: () => SettingsSource };
-  return typeof api.getSettings === 'function' ? api.getSettings() : {};
-}
-
 type TitleModel = NonNullable<ReturnType<ExtensionContext['modelRegistry']['find']>>;
 
 /** Read defaultProvider and defaultModel from the effective settings. */
@@ -221,7 +215,7 @@ export default function registerTitle(pi: ExtensionAPI, options: TitleOptions = 
     }
     const prompt = firstUserPrompt(ctx.sessionManager.getBranch());
     if (prompt === undefined) return;
-    const target = titleModelTarget(readSettings(pi));
+    const target = titleModelTarget(pi.getSettings());
     if (target === undefined) return;
     const model = ctx.modelRegistry.find(target.provider, target.model);
     if (model === undefined) return;

@@ -80,7 +80,7 @@ case "$MODE" in
       && git -C "$FILE_DIR" ls-files --error-unmatch "$FILE" >/dev/null 2>&1; then
       TEXT=$(git -C "$FILE_DIR" diff --unified=0 HEAD -- "$FILE" 2>/dev/null | grep -E '^\+[^+]' | sed 's/^\+//')
     else
-      TEXT=$(cat "$FILE")
+      TEXT=$(cat -- "$FILE")
     fi
     ;;
 
@@ -119,7 +119,7 @@ case "$MODE" in
       case "$FILE" in
         */docs/adr/*|docs/adr/*) continue ;;
       esac
-      TEXT=$(cat "$FILE")
+      TEXT=$(cat -- "$FILE")
       [ -z "$TEXT" ] && continue
       LABELS+=("$FILE")
       TEXTS+=("$TEXT")
@@ -304,9 +304,12 @@ def report(items):
     for n, word, fix in sorted(items):
         print(f"  line {n}: {word!r} -> {fix}")
 
-raw = sys.stdin.buffer.read().decode()
-parts = raw.split("\0")
-pairs = [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
+raw = sys.stdin.buffer.read()
+parts = raw.split(b"\0")
+# Each record decodes on its own, so one file with an invalid byte cannot stop
+# the check for every file in the batch.
+pairs = [(parts[i].decode("utf-8", "replace"), parts[i + 1].decode("utf-8", "replace"))
+         for i in range(0, len(parts) - 1, 2)]
 
 sys.stdout = sys.stderr
 status = 0
@@ -323,5 +326,10 @@ for label, text in pairs:
         status = 2
 sys.exit(status)
 '
-[ $? -eq 2 ] && exit 2
-exit 0
+status=$?
+# Exit 2 blocks. Any other failure would let a broken check pass, so it blocks
+# too, with a line that says the check failed rather than the text.
+[ "$status" -eq 0 ] && exit 0
+[ "$status" -eq 2 ] && exit 2
+echo "[prose-gate] the check failed with exit $status" >&2
+exit 2

@@ -29,7 +29,6 @@
 _PR_FIELDS_PY='
 import glob, os, re, shlex, sys
 
-US = "\x1f"
 cmd = sys.stdin.read()
 strict = os.environ.get("STRICT") == "strict"
 
@@ -161,29 +160,29 @@ def api_body(cmd):
     else:
         val = m.group(6)
     if m.group(1) in ("-F", "--field") and val.startswith("@"):
+        # "@-" reads the heredoc in the command, so it resolves here. Any
+        # other "@path" stays a path: only extract_api_body opens files, so a
+        # create or edit hook never touches a file the command names.
         if val == "@-":
             val = heredoc(cmd, m.end()) or ""
-        else:
-            try:
-                val = open(val[1:]).read()
-            except OSError:
-                val = ""
     return val
 
 
-sys.stdout.write(US.join([
-    body_files(cmd),
-    body_text(cmd),
-    command_segment(cmd),
-    title(cmd),
-    api_body(cmd),
-]) + "\0")
+# One NUL after each field. A body holding a control byte cannot shift the
+# fields, because a bash variable cannot hold NUL.
+for field in (body_files(cmd), body_text(cmd), command_segment(cmd), title(cmd), api_body(cmd)):
+    sys.stdout.write(field + "\0")
 '
 
 pr_fields() {
   local command="$1" f all=1 nl=$'\n'
-  IFS=$'\x1f' read -r -d '' PR_FILES PR_BODY PR_SCOPE PR_TITLE PR_API_BODY < <(
-    printf '%s' "$command" | STRICT="${2:-}" python3 -c "$_PR_FIELDS_PY" 2>/dev/null)
+  {
+    IFS= read -r -d '' PR_FILES
+    IFS= read -r -d '' PR_BODY
+    IFS= read -r -d '' PR_SCOPE
+    IFS= read -r -d '' PR_TITLE
+    IFS= read -r -d '' PR_API_BODY
+  } < <(printf '%s' "$command" | STRICT="${2:-}" python3 -c "$_PR_FIELDS_PY" 2>/dev/null)
   PR_FILES=${PR_FILES:-}
   if [ -n "$PR_FILES" ]; then
     while IFS= read -r f; do [ -f "$f" ] || all=0; done <<< "$PR_FILES"
@@ -224,9 +223,18 @@ extract_pr_body() {
 }
 
 # extract_api_body <command>
+# Reads the @path a -F body=@path names. Only this function opens that file,
+# and only when it is a regular file: a fifo or device would block the hook.
 extract_api_body() {
   pr_fields "$1"
-  [ -z "$PR_API_BODY" ] || printf '%s\n' "$PR_API_BODY"
+  case "$PR_API_BODY" in
+    @*)
+      local body_file=${PR_API_BODY#@}
+      [ -f "$body_file" ] || return 0
+      cat -- "$body_file"
+      ;;
+    *) [ -z "$PR_API_BODY" ] || printf '%s\n' "$PR_API_BODY" ;;
+  esac
 }
 
 # extract_pr_title <command>

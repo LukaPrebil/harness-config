@@ -214,6 +214,16 @@ OUT=$("$GATE" corpus "$CLEAN_FILE" 2>&1)
 STATUS=$?
 check "one call over a clean file passes" exited 0
 
+# One file with an invalid byte must not stop the check for the rest of the
+# batch, and a broken check must block rather than report a clean pass.
+BINARY_FILE="$TEST_DIR/corpus-binary.md"
+printf '\377\376 binary bytes\nThis showcases the flow.\n' > "$BINARY_FILE"
+OUT=$("$GATE" corpus "$BINARY_FILE" "$BLOCKED_FILE" 2>&1)
+STATUS=$?
+check "an undecodable file does not hide a blocked file in the batch" exited 2
+check "the batch report still names the blocked file" says "$BLOCKED_FILE"
+check "the batch report names the undecodable file" says "$BINARY_FILE"
+
 PYSTARTS=$(wc -l < "$PYCALLS" | tr -d ' ')
 check "the suite starts python at most 230 times" test "$PYSTARTS" -le 230
 

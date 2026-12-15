@@ -156,4 +156,43 @@ PYSTARTS=$(wc -l < "$PYCALLS" | tr -d ' ')
 check "one PR command starts python at most 4 times across the gate chain" \
   test "$PYSTARTS" -le 4
 
+echo
+echo "== a control byte in the body =="
+
+# Fields travel as NUL-terminated records, so a byte in the body cannot shift
+# them. Before that, a unit separator pushed the rest of the body out of reach.
+US=$(printf '\037')
+assert_gate "a separator byte still reaches the footer check" "$BODY" \
+  "$GH_CREATE --title \"t\" --body \"x${US}y${US}Generated with Claude Code\"" 2
+assert_gate "a separator byte still reaches the prose gate" "$PROSE" \
+  "$GH_CREATE --title \"t\" --body \"x${US}y${US}A pivotal change.\"" 2
+
+# The api body flag names a file the reply gate reads, so a create must not
+# open it. A fifo blocks forever if it does; the cap turns that into a failed
+# test instead of a hung suite. The payload goes in a file because a background
+# command reads its stdin from /dev/null, which would hide the block.
+FIFO="$TEST_DIR/body.fifo"
+mkfifo "$FIFO"
+PAYLOAD_FILE="$TEST_DIR/fifo-payload.json"
+payload "$GH_CREATE --title \"t\" --body \"Adds one check.\" -F body=@$FIFO" > "$PAYLOAD_FILE"
+run_capped() {
+  local secs="$1"
+  shift
+  "$@" &
+  local pid=$! watchdog
+  ( sleep "$secs"; kill "$pid" 2>/dev/null ) &
+  watchdog=$!
+  wait "$pid"
+  local st=$?
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+  return "$st"
+}
+run_capped 10 bash -c 'exec bash "$0" < "$1"' "$BODY" "$PAYLOAD_FILE" >/dev/null 2>&1
+STATUS=$?
+if [ "$STATUS" -eq 0 ]; then pass "an api body fifo never blocks the body gate"; else
+  echo "    want exit 0, got $STATUS" >&2
+  fail "an api body fifo never blocks the body gate"
+fi
+
 finish

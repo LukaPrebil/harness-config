@@ -41,3 +41,12 @@ These are not his bugs. They are the price of taking his documentation verbatim,
 - `docs/setup.md`, `docs/decisions.md` and `docs/personas.md` name `pi/settings.json`, `pi/mcp.json` and a single Pi agent dir. This fork runs two Profiles, `pi/settings.work.json` and `pi/settings.personal.json`, with `pi/mcp-adapter.json`. The bootstrap and `pi/settings-parity.test.ts` describe the real layout.
 - `docs/decisions.md` says the original ADRs stay in git history. In this fork they are live files under `docs/adr/`.
 - `.github/workflows/reviewer.yml` is omitted. The AWS-backed CI reviewer stays deferred until its authority, credentials, and cost are approved.
+
+## Upstream changes skipped in the sync through `9e12fb5`
+
+These are upstream features this fork deliberately leaves out. They are not upstream defects; the fork's environment or earlier decisions make them inapplicable or unwanted.
+
+- The sandbox-only excluded-command gate (`4af8de6`) and protected-file fill flow (`9399573`, sandbox parts of `9566662` and `af4c4ae`) are skipped because this fork leaves Claude Code's OS sandbox off and keeps its existing worktree flow under `~/code`.
+- The drawio export script and its excluded-command wiring (`5946cf5`, `aacdd2c`, `86692ab`) are skipped because the draw.io desktop app and `~/dev` root are absent here; the fork keeps manual PNG export.
+- The knowledge-base rule (`483ff66`) is skipped because `~/dev/personal/knowledge-base` is Domen's local setup and absent on this machine. It is handed off to a separate session.
+- The `ship` to `release` skill rename (`f55d94c`) is skipped because the fork deleted `ship` in the 2026-11-21 skills audit and does not add a replacement.

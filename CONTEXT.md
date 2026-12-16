@@ -159,8 +159,12 @@ The per-branch table of each criterion's status, check output, and the commit it
 _Avoid_: "test report".
 
 **Slice loop**:
-The per-slice cycle in `build`: the QA Expert writes and locks failing tests, an implementer makes them pass, a read-only panel reviews, and fixes are re-reviewed up to three rounds.
+The per-slice cycle in `build`: the QA Expert writes and locks failing tests, and an implementer makes them pass.
 _Avoid_: "TDD loop" for the multi-role cycle.
+
+**Branch review**:
+The single review in `build` after the last slice: a read-only panel reviews the branch diff, and fixes are re-reviewed up to three rounds.
+_Avoid_: "slice review", since the panel reviews the whole branch.
 
 **Skeptic pass**:
 The `review-pr` stage that tries to disprove each finding against the code, existing patterns, and upstream references before the user sees it; every finding either survives with verified evidence or dies with a one-line reason.
@@ -233,7 +237,7 @@ _Avoid_: "push audit", "audit every push".
 - A **Reusable discipline** is **Model-invoked**, except `wait-what`, which is **User-invoked**; an **Orchestrator** may invoke disciplines.
 - `wayfinder` resolves **Decision tickets** one per session until the fog clears, then hands to the spec stage.
 - **Lane mode** is for mutating work (build/implementation); **Panel mode** is for read-only work (research, grilling, design).
-- A **Slice loop** includes at most three review rounds; a **Skeptic pass** runs once, before the user sees anything, and its dropped-findings list is what makes the review credible
+- A **Branch review** includes at most three review rounds; a **Skeptic pass** runs once, before the user sees anything, and its dropped-findings list is what makes the review credible
 - **Advisory personas** make natural skeptics: they cannot edit, so refuting a finding is their only available action
 - An **Advisory persona** can join **Panel mode** only; a **Lane mode** teammate must be a **Writer persona**.
 - An **Always-loaded rule** competes for attention in every session; an **On-demand rule** does not. A rule with a mechanical trigger (file path or unambiguous phrase) belongs on demand.

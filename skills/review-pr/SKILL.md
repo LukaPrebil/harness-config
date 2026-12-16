@@ -19,7 +19,7 @@ Resolve `$STATE` first: `.claude/state` in the main checkout of the repo being c
 ## Stage 1: reviewers
 
 1. **Brief every subagent for bounded output**: at most 40 bullets in the form `claim - file:line, doc link, or command output that proves it`, ending with `END OF REPORT`. A report without the marker is incomplete: ask that teammate for the remainder before using it. `(review-time: truncated subagent reports were a recurring failure in the usage data)`
-1. **Spawn the matching experts** for the changed files (see `~/.agents/rules/agent-routing.md`), and the `Spec Verifier` when the spec has checked criteria. Work the checklist in [checklist.md](checklist.md) yourself in parallel; your own findings enter the same skeptic pass. `(review-time: see section note)`
+1. **Domain review**: spawn an expert teammate when the diff needs domain depth you lack, such as a query plan or an auth flow. A security-sensitive diff always gets the `Cybersecurity Expert` (see `~/.agents/rules/agent-routing.md`). Spawn the `Spec Verifier` when the spec has checked criteria. Work the checklist in [checklist.md](checklist.md) yourself in parallel; your own findings enter the same skeptic pass. `(review-time: see section note)`
 
 ## Stage 2: the skeptic
 

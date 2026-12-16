@@ -8,6 +8,9 @@
 # maps to its main checkout. Changes in the main checkout stay untouched; the
 # script only notes them on stderr.
 #
+# A --branch that already exists locally and has no worktree is checked out
+# as it is, with no --base. The protected-path check applies to it too.
+#
 # The main checkout path is appended once to ~/.cache/agent/worktree-repos,
 # one absolute path per line. The SessionEnd cleanup hook reads that file and
 # prunes merged worktrees in each listed repo.
@@ -21,7 +24,7 @@
 #   repo-worktree.sh <repo-path> <slug> [--base <ref>] [--branch <name>] [--allow-protected]
 #
 #   --base <ref>       branch on origin, or a local ref (default: origin's default branch)
-#   --branch <name>    new branch name (default: feat/<slug>)
+#   --branch <name>    branch name, new or existing (default: feat/<slug>)
 #   --allow-protected  skip the protected-path check, for a run outside the sandbox
 #
 # Prints the worktree path as the last stdout line.
@@ -84,14 +87,21 @@ fi
 
 WORKTREE="$MAIN/.claude/worktrees/$SLUG"
 [ ! -e "$WORKTREE" ] || die "worktree path already exists: $WORKTREE"
+EXISTING=0
 if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  die "branch already exists: $BRANCH"
+  if grep -Fxq "branch refs/heads/$BRANCH" <<< "$(git -C "$MAIN" worktree list --porcelain)"; then
+    die "branch is already checked out in a worktree: $BRANCH"
+  fi
+  [ -z "$BASE" ] || die "--base does not apply to an existing branch: $BRANCH"
+  EXISTING=1
 fi
 
 HAS_ORIGIN=0
 git -C "$MAIN" remote get-url origin >/dev/null 2>&1 && HAS_ORIGIN=1
 
-if [ -z "$BASE" ]; then
+if [ "$EXISTING" -eq 1 ]; then
+  :
+elif [ -z "$BASE" ]; then
   [ "$HAS_ORIGIN" -eq 1 ] || die "no origin remote; pass --base <ref>"
   DEFAULT=$(git -C "$MAIN" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
   DEFAULT="${DEFAULT#origin/}"
@@ -102,7 +112,10 @@ if [ -z "$BASE" ]; then
   BASE="$DEFAULT"
 fi
 
-if [ "$HAS_ORIGIN" -eq 1 ] && git -C "$MAIN" ls-remote --exit-code --heads origin "$BASE" >/dev/null 2>&1; then
+if [ "$EXISTING" -eq 1 ]; then
+  # A full ref, because git resolves a same-named tag before a branch.
+  START="refs/heads/$BRANCH"
+elif [ "$HAS_ORIGIN" -eq 1 ] && git -C "$MAIN" ls-remote --exit-code --heads origin "$BASE" >/dev/null 2>&1; then
   git -C "$MAIN" fetch --quiet origin "refs/heads/$BASE:refs/remotes/origin/$BASE" || die "fetch of origin/$BASE failed"
   START="origin/$BASE"
 else
@@ -135,7 +148,12 @@ if ! git -C "$MAIN" check-ignore -q .claude/worktrees/x; then
 fi
 
 # --no-track keeps branch.<name>.* out of .git/config, which the sandbox guards.
-git -C "$MAIN" worktree add --quiet --no-track -b "$BRANCH" "$WORKTREE" "$START" >&2 \
+if [ "$EXISTING" -eq 1 ]; then
+  ADD_ARGS=("$WORKTREE" "$BRANCH")
+else
+  ADD_ARGS=(--no-track -b "$BRANCH" "$WORKTREE" "$START")
+fi
+git -C "$MAIN" worktree add --quiet "${ADD_ARGS[@]}" >&2 \
   || die "git worktree add failed for $WORKTREE"
 
 REGISTRY="$HOME/.cache/agent/worktree-repos"
@@ -143,5 +161,9 @@ mkdir -p "$(dirname "$REGISTRY")"
 touch "$REGISTRY"
 grep -Fxq -- "$MAIN" "$REGISTRY" || printf '%s\n' "$MAIN" >> "$REGISTRY"
 
-echo "repo-worktree: created $BRANCH from $START" >&2
+if [ "$EXISTING" -eq 1 ]; then
+  echo "repo-worktree: checked out the existing branch $BRANCH" >&2
+else
+  echo "repo-worktree: created $BRANCH from $START" >&2
+fi
 printf '%s\n' "$WORKTREE"

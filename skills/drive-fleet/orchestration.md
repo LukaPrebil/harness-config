@@ -14,7 +14,7 @@ Setting the `/goal` is a one-time human decision. It pre-authorizes the in-scope
 
 ## The loop
 
-1. **Build lanes in parallel.** Each lane runs `/build`'s Slice Loop. One subagent per lane, each in its own git worktree, file-isolated, <=4-5 concurrent. Route by domain: Frontend Staff Engineer / Backend Staff Engineer (Agent `subagent_type`, `isolation: "worktree"`). Sequential sub-tickets that share files stay inside ONE agent.
+1. **Build lanes in parallel.** Each lane runs `/build`'s Slice Loop and Branch Review before its MR opens. One subagent per lane, each in its own git worktree, file-isolated, at most 5 concurrent. Route by domain: Frontend Staff Engineer / Backend Staff Engineer (Agent `subagent_type`, `isolation: "worktree"`). Sequential sub-tickets that share files stay inside ONE agent.
 2. **Open MRs.** Once lanes are pushed, open MRs via `/mr` - conventional commits, no co-author trailers, stacked-MR dependencies and retargeting.
 3. **Poll CI in the background.** One Monitor per branch via `/ci` (emits only on status change, zero cost while running). React on Monitor notifications and agent-completion events - never block the manager turn polling.
 4. **Per red MR - fix subagent.** Spawn a domain-expert subagent in that lane's worktree to diagnose and fix. Infra-flake or clearly-unrelated failure -> retry the job (`glab ci retry` / `gh run rerun`); real failure -> fix and push. Same issue 3x -> escalate to the user.
@@ -30,7 +30,7 @@ Setting the `/goal` is a one-time human decision. It pre-authorizes the in-scope
 - **CI polling is backgrounded.** Pollers run as Monitors (per `/ci`), not in the manager turn. React on agent-completion and pipeline-terminal events.
 - **Surface genuine conflicts.** If `main` diverges mid-session and invalidates the plan, stop and re-plan the affected MRs with the user. Do not plow ahead.
 - **Hold the post-action.** Trigger `post_completion_action` only when the full condition holds across the whole fleet.
-- **Cross-repo lanes use `/worktree --repo`.** Agent `isolation: "worktree"` only covers the session's launch repo. For a lane in a sibling repo, the manager creates the worktree as `/worktree --repo` does: `~/.agents/scripts/repo-worktree.sh <repo-path> <slug>`. Exit 3 means the base tracks sandbox-protected paths: escalate the printed `!` command to the user. It then spawns the lane agent without `isolation` and briefs it to install dependencies and work only in the printed path, with `git -C` and absolute paths. The manager session must not be worktree-isolated itself. After merge, clean up with `/worktree-merge <worktree-path>`.
+- **Sibling-repo lanes run one repo at a time.** Agent `isolation: "worktree"` covers only the repo the session is in, and switching worktrees removes git write access from teammates still running. Enter a repo with `/worktree --repo`, spawn that repo's lanes, and switch only after they finish. Track each lane's PR with `gh`. When `/worktree --repo` hands off, give the user its command and track that PR the same way.
 
 ## Per-repo block (fill in before running)
 

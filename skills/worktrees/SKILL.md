@@ -33,8 +33,6 @@ A worktree is "safe to remove" only if its branch is:
 - **upstream-gone** (the remote branch was deleted) with every commit reachable from the default branch or a remote. A gone upstream with unpushed commits is kept, OR
 - **pr-merged-at-tip**: `gh` lists a PR from the branch, merged into the default branch, whose head commit is the branch tip or descends from it. This catches a squash merge whose lines the default branch changed again.
 
-Inside the Claude Code sandbox, a safe worktree that holds `.husky` or a protected `.claude` path is not removed. The script prints a `!` command to rerun it outside the sandbox.
-
 A lock marks a worktree in use, so locked worktrees are kept (reason `locked`). Pass `--force-locked` to judge them on their branch, unlock the safe ones, and re-lock any whose removal fails. Default-branch checkouts are never removed. Worktrees with unmerged commits or open PRs are kept.
 
 Before removal, the script copies ignored files under the worktree's `.claude/state/` into the main checkout. When the main checkout holds a same-named file with other content, it keeps the worktree and reports the file. Branches go with `git branch -d`, or `-D` only after the commit check above passes. `--min-idle <minutes>` also keeps worktrees whose index or HEAD changed recently.

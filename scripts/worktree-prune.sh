@@ -2,10 +2,10 @@
 # worktree-prune: identify and (optionally) remove safely-disposable git
 # worktrees. Conservative by default - only removes worktrees whose branch
 # is merged into the repo's default branch, squash-merged (its changes are
-# already in the default branch even though its tip is not an ancestor), or
+# already in the default branch even though its tip is not an ancestor),
 # upstream-gone with every commit still reachable from the default branch or
-# a remote. A lock marks a worktree in use, so locked worktrees are kept
-# unless --force-locked is passed.
+# a remote, or at the head of a merged GitHub PR. A lock marks a worktree in
+# use, so locked worktrees are kept unless --force-locked is passed.
 #
 # Usage:
 #   worktree-prune.sh [--apply] [--force-locked] [--min-idle <min>] [--repo <path>]
@@ -163,6 +163,43 @@ is_branch_squash_merged() {
   [ -n "$DEFAULT_TREE" ] && [ "$tree" = "$DEFAULT_TREE" ]
 }
 
+# Once main changes the squashed lines again, the in-memory merge conflicts and
+# the tree check misses the squash. GitHub still records each merged PR's head
+# commit, so the branch is safe when its tip is that commit or behind it. Only
+# PRs into the default branch count, because a stacked PR's base may never land.
+# verdict runs in a subshell, so the repo's merged PRs are cached in PR_CACHE,
+# fetched once per pass. The SessionEnd hook holds the prune lock meanwhile,
+# so gh gets GH_TIMEOUT seconds; a slow or failed fetch caches nothing.
+GH_TIMEOUT="${WORKTREE_PRUNE_GH_TIMEOUT:-10}"
+PR_CACHE_DIR=""
+PR_CACHE=""
+
+fetch_merged_prs() {
+  local repo="$1" default_br="$2" pid waiter
+  : > "$PR_CACHE"
+  command -v gh >/dev/null 2>&1 || return 0
+  (cd "$repo" && exec gh pr list --state merged --base "$default_br" --limit 200 --json headRefName,headRefOid \
+    --jq '.[] | "\(.headRefName) \(.headRefOid)"') > "$PR_CACHE.part" 2>/dev/null &
+  pid=$!
+  (sleep "$GH_TIMEOUT"; kill "$pid") >/dev/null 2>&1 &
+  waiter=$!
+  if wait "$pid"; then mv -f "$PR_CACHE.part" "$PR_CACHE"; fi
+  kill "$waiter" 2>/dev/null
+  rm -f "$PR_CACHE.part"
+}
+
+pr_merged_at_tip() {
+  local repo="$1" branch="$2" tip="$3" default_br="$4" name oid
+  [ -n "$PR_CACHE" ] && [ -n "$default_br" ] || return 1
+  [ -e "$PR_CACHE" ] || fetch_merged_prs "$repo" "$default_br"
+  while read -r name oid; do
+    [ "$name" = "$branch" ] && [ -n "$oid" ] || continue
+    [ "$oid" = "$tip" ] && return 0
+    git -C "$repo" merge-base --is-ancestor "$tip" "$oid" 2>/dev/null && return 0
+  done < "$PR_CACHE"
+  return 1
+}
+
 # upstream_gone <repo> <branch>: one for-each-ref per repo covers every
 # worktree, instead of a git start per branch to test.
 upstream_gone() {
@@ -248,6 +285,9 @@ verdict() {
   if is_branch_squash_merged "$repo" "$branch" "$default_br"; then
     VERDICT="safe squash-merged-into-$default_br"; return
   fi
+  if pr_merged_at_tip "$repo" "$branch" "$head" "$default_br"; then
+    VERDICT="safe pr-merged-at-tip"; return
+  fi
   if [ "$gone" = 1 ]; then
     VERDICT="keep upstream-gone-with-unpushed-commits"; return
   fi
@@ -290,12 +330,13 @@ preserve_state() {
   done
 }
 
-# delete_branch <repo> <branch> <default>: `git branch -d` when git can see the
-# merge, else -D only after branch_disposable confirms nothing is lost.
+# delete_branch <repo> <branch> <default> <reason>: `git branch -d` when git
+# can see the merge, else -D only after branch_disposable or a merged PR at the
+# tip confirms nothing is lost.
 delete_branch() {
-  local repo="$1" branch="$2" default_br="$3"
+  local repo="$1" branch="$2" default_br="$3" reason="$4"
   git -C "$repo" branch -d "$branch" >/dev/null 2>&1 && return 0
-  branch_disposable "$repo" "$branch" "$default_br" || return 1
+  [ "$reason" = pr-merged-at-tip ] || branch_disposable "$repo" "$branch" "$default_br" || return 1
   git -C "$repo" branch -D "$branch" >/dev/null 2>&1
 }
 
@@ -323,8 +364,15 @@ release_lock() {
   HELD_LOCK=""
 }
 
+cleanup() {
+  release_lock
+  [ -n "$PR_CACHE_DIR" ] && rm -rf "$PR_CACHE_DIR"
+}
+
 HELD_LOCK=""
-trap release_lock EXIT
+PR_CACHE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/worktree-prune.XXXXXX" 2>/dev/null) || PR_CACHE_DIR=""
+PR_PASSES=0
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 prune_repo() {
@@ -346,6 +394,9 @@ prune_repo_unlocked() {
   local current main_path="" common="${2:-}"
   current=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)
   [ -z "$current" ] && return 0
+  PR_PASSES=$((PR_PASSES+1))
+  PR_CACHE=""
+  [ -n "$PR_CACHE_DIR" ] && PR_CACHE="$PR_CACHE_DIR/$PR_PASSES"
   # The main checkout owns the common .git dir; a bare repo has no checkout.
   [ -n "$common" ] || common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   [ "$(basename "$common")" = .git ] && main_path=$(dirname "$common")
@@ -398,7 +449,7 @@ prune_repo_unlocked() {
           acted=$((acted+1))
           printf '         %s-> removed%s\n' "$C_DIM" "$C_RESET"
           if [ -n "$branch" ] && [ "$branch" != "$default_br" ] && has_branch "$repo" "$branch" \
-            && ! delete_branch "$repo" "$branch" "$default_br"; then
+            && ! delete_branch "$repo" "$branch" "$default_br" "$reason"; then
             printf '         %s-> branch %s kept: it has commits found nowhere else%s\n' "$C_YELLOW" "$branch" "$C_RESET"
           fi
         else

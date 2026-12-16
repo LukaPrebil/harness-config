@@ -25,11 +25,11 @@ bash scripts/setup-hosts.sh --apply
 bash scripts/setup-hosts.sh --apply --adopt
 
 # Strip ephemeral state Claude Code and Pi write to settings.json at runtime
-git config filter.strip-ephemeral-state.clean 'jq "del(.feedbackSurveyState, .lastChangelogVersion, .autoMode, .extensionChangelogVersions)" 2>/dev/null || cat'
+git config filter.strip-ephemeral-state.clean 'jq "del(.feedbackSurveyState, .lastChangelogVersion, .autoMode.environment, .extensionChangelogVersions) | if .autoMode == {} then del(.autoMode) else . end" 2>/dev/null || cat'
 git config filter.strip-ephemeral-state.smudge cat
 ```
 
-The filter is per-clone, so a checkout that skips those two commands will commit whatever the host wrote at runtime, including the `autoMode` environment inventory. `scripts/config-integrity.sh` fails the build when that reaches a commit, and prints the two commands to fix it.
+The filter is per-clone, so a checkout that skips those two commands will commit whatever the host wrote at runtime, including the `autoMode` environment inventory. `scripts/config-integrity.sh` fails the build when that reaches a commit, or when a clone's configured filter is stale, and prints the two commands to fix it.
 
 `--check` is read-only and exits nonzero when drift exists. `--apply` never replaces a real path or wrong symlink. `--adopt` is the only replacement mode, and it moves every conflict to an adjacent `<path>.bak.<timestamp>` backup instead of deleting it. The existing `scripts/setup-symlinks.sh` command remains a Claude-only compatibility wrapper.
 
